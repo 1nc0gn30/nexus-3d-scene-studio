@@ -32,7 +32,7 @@
     "@context": "https://schema.org",
     "@graph": [
       {
-        "@type": "WebApplication",
+        "@type": ["WebApplication", "SoftwareApplication"],
         "name": "Nexus 3D Studio",
         "url": "https://nexus-3d-studio.netlify.app/",
         "applicationCategory": "DesignApplication",
@@ -670,7 +670,7 @@
       max-width: 100vw !important;
       width: 100% !important;
     }
-    .app-bar, .app-body, .sales-banner {
+    .app-bar, .app-body {
       max-width: 100vw !important;
       box-sizing: border-box !important;
     }
@@ -750,7 +750,7 @@
       <div class="brand-title">
         Nexus 3D Studio
         <span class="badge-pill" style="margin-left:4px; font-size:11px; background:rgba(255,255,255,0.06); color:#a1a1aa;">v2.5 SOVEREIGN</span>
-        <span class="badge-pill" id="licenseBadge" data-role="license-badge" style="background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.4); color:#10B981;">✦ 100% FREE & UNLOCKED</span>
+        <span class="badge-pill" id="accessBadge" data-role="open-access-badge" style="background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.4); color:#10B981;">✦ 100% FREE &amp; UNLOCKED</span>
       </div>
     </div>
 
@@ -1573,12 +1573,8 @@ nexus3d serve --port 8080</pre>
     }
 
     // =========================================================================
-    // EXPORTERS & PRO INTERCEPTORS
+    // EXPORTERS
     // =========================================================================
-
-    function isProLicensed() {
-      return true;
-    }
 
     function exportOBJ() {
       if (activeMeshGroup.children.length === 0) return;
