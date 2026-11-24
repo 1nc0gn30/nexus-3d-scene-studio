@@ -1545,7 +1545,8 @@ nexus3d serve --port 8080</pre>
       currentShading = mode;
       isWireframe = (mode === 'wireframe');
       document.querySelectorAll('.viewport-quick-tools .tool-chip').forEach(c => c.classList.remove('active'));
-      document.getElementById(`chip-mode-${mode}`).classList.add('active');
+      const modeChip = document.getElementById(`chip-mode-${mode}`) || (mode === 'wireframe' ? document.getElementById('chip-mode-wire') : null);
+      if (modeChip) modeChip.classList.add('active');
       refreshActiveMesh();
     }
 
