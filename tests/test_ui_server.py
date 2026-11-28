@@ -266,6 +266,61 @@ class TestUIServer(unittest.TestCase):
         self.assertIn("text/html", headers.get("content-type", ""))
         self.assertIn("<!DOCTYPE html>", body.decode("utf-8"))
 
+    def _raw_request(self, method: str, path: str, host: str, body: Optional[bytes] = None,
+                     extra_headers: Optional[Dict[str, str]] = None) -> tuple[int, Dict[str, str], bytes]:
+        """Low-level request with explicit Host header (DNS-rebinding probes)."""
+        import http.client as _httpc
+
+        conn = _httpc.HTTPConnection(self.host, self.port, timeout=10)
+        headers = {"Host": host, "Connection": "close"}
+        if extra_headers:
+            headers.update(extra_headers)
+        conn.request(method, path, body=body, headers=headers)
+        resp = conn.getresponse()
+        data = resp.read()
+        conn.close()
+        return resp.status, {k.lower(): v for k, v in resp.getheaders()}, data
+
+    def test_evil_host_rejected(self) -> None:
+        """DNS-rebinding style Host headers get 403 on GET and POST."""
+        status, _, _ = self._raw_request("GET", "/api/health", "evil.example.invalid")
+        self.assertEqual(status, 403)
+        status, _, _ = self._raw_request(
+            "POST", "/api/generate", "evil.example.invalid",
+            body=b"{}", extra_headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 403)
+
+    def test_security_headers_and_banner(self) -> None:
+        """Every response carries loopback security headers and Nexus-3D banner."""
+        status, headers, _ = self._http_request("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("x-frame-options"), "SAMEORIGIN")
+        self.assertEqual(headers.get("x-content-type-options"), "nosniff")
+        self.assertIn("strict-origin", headers.get("referrer-policy", ""))
+        self.assertIn("frame-ancestors", headers.get("content-security-policy", ""))
+        self.assertTrue(headers.get("server", "").startswith("Nexus-3D"))
+        self.assertNotIn("Python", headers.get("server", ""))
+
+    def test_body_cap_and_malformed_json(self) -> None:
+        """Oversized bodies get 413; malformed JSON and bad lengths get 400."""
+        big = b"x" * (1_048_576 + 8)
+        status, _, _ = self._raw_request(
+            "POST", "/api/generate", f"{self.host}:{self.port}",
+            body=big, extra_headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 413)
+        status, _, _ = self._raw_request(
+            "POST", "/api/generate", f"{self.host}:{self.port}",
+            body=b"{truncated", extra_headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 400)
+
+    def test_path_traversal_rejected(self) -> None:
+        """Encoded '..' escapes get 403 before touching the filesystem."""
+        status, _, _ = self._raw_request("GET", "/%2e%2e/%2e%2e/etc/passwd", f"{self.host}:{self.port}")
+        self.assertEqual(status, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

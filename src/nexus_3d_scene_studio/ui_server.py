@@ -69,6 +69,30 @@ def _cors_origin(handler) -> str:
     return origin if origin and _is_local_origin(origin) else "http://127.0.0.1"
 
 
+_MAX_BODY_BYTES = 1_048_576  # 1 MiB cap on JSON request bodies.
+_TRUSTED_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+class _BadRequest(Exception):
+    """Malformed request (bad Content-Length or JSON body) → HTTP 400."""
+
+
+class _BodyTooLarge(Exception):
+    """Oversized request body → HTTP 413."""
+
+
+def _is_trusted_host(value: Optional[str]) -> bool:
+    """True only for loopback Host headers (DNS-rebinding guard)."""
+    if not value:
+        return False
+    host = value.split("@")[-1].split(",")[0].strip()
+    if host.startswith("["):
+        hostname = host[1:].split("]")[0]
+    else:
+        hostname = host.split(":")[0].strip().lower()
+    return hostname in _TRUSTED_HOSTS
+
+
 def get_default_presets() -> Dict[str, Any]:
     """Return catalog of built-in shape presets and configuration parameters."""
     return {
@@ -175,11 +199,46 @@ class NexusStudioRequestHandler(SimpleHTTPRequestHandler):
             directory = str(pub_dir) if pub_dir.exists() else str(pathlib.Path.cwd())
         super().__init__(*args, directory=directory, **kwargs)
 
+    server_version = "Nexus-3D"
+    sys_version = ""
+
     def log_message(self, format: str, *args: Any) -> None:
         """Quiet HTTP request logging."""
         # Suppress standard noisy logging unless debug
         if os.environ.get("NEXUS_DEBUG") == "1":
             sys.stderr.write(f"[HTTP] {format % args}\n")
+
+    def _deny_non_loopback_host(self) -> bool:
+        """Reject DNS-rebinding style Host headers with 403. True when denied."""
+        if not _is_trusted_host(self.headers.get("Host", "")):
+            self._send_json_response(
+                {"status": "error", "message": "Forbidden: non-loopback Host header"},
+                status=403,
+            )
+            return True
+        return False
+
+    def _send_security_headers(self) -> None:
+        """Loopback-hardened security headers on every response."""
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; "
+            "font-src 'self' data:; "
+            "connect-src 'self' http://127.0.0.1:* http://localhost:*; "
+            "frame-ancestors 'self' http://127.0.0.1:3000 http://localhost:3000; "
+            "base-uri 'self'; "
+            "object-src 'none'",
+        )
+
+    def end_headers(self) -> None:
+        self._send_security_headers()
+        super().end_headers()
 
     def _send_cors_headers(self) -> None:
         """Send standard Cross-Origin Resource Sharing headers."""
@@ -201,24 +260,37 @@ class NexusStudioRequestHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body_bytes)
 
     def _read_json_body(self) -> Dict[str, Any]:
-        """Read and parse JSON request body."""
-        content_len = int(self.headers.get("Content-Length", 0))
+        """Read and parse JSON request body (1 MiB cap; errors raise)."""
+        raw_len = (self.headers.get("Content-Length", "0") or "0").split(",")[0].strip()
+        try:
+            content_len = int(raw_len) if raw_len else 0
+        except ValueError:
+            raise _BadRequest("Invalid Content-Length")
+        if content_len < 0:
+            raise _BadRequest("Invalid Content-Length")
+        if content_len > _MAX_BODY_BYTES:
+            raise _BodyTooLarge("Payload Too Large")
         if content_len == 0:
             return {}
         raw_body = self.rfile.read(content_len).decode("utf-8", errors="replace")
         try:
-            return json.loads(raw_body)
+            data = json.loads(raw_body)
         except json.JSONDecodeError:
-            return {}
+            raise _BadRequest("Malformed JSON body")
+        return data if isinstance(data, dict) else {}
 
     def do_OPTIONS(self) -> None:
         """Handle CORS pre-flight OPTIONS request."""
+        if self._deny_non_loopback_host():
+            return
         self.send_response(HTTPStatus.NO_CONTENT)
         self._send_cors_headers()
         self.end_headers()
 
     def do_GET(self) -> None:
         """Route GET requests to API endpoints or static file handler."""
+        if self._deny_non_loopback_host():
+            return
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         query_params = urllib.parse.parse_qs(parsed_url.query)
@@ -266,6 +338,13 @@ class NexusStudioRequestHandler(SimpleHTTPRequestHandler):
             return
 
         # 6. Static File or Embedded UI Fallback
+        # Realpath-style traversal guard before touching the filesystem.
+        if ".." in urllib.parse.unquote(path):
+            self._send_json_response(
+                {"status": "error", "message": "Forbidden: path traversal"},
+                status=403,
+            )
+            return
         # If root requested and public/index.html does not exist, return rich embedded viewer
         if path in ("/", "/index.html"):
             target_index = pathlib.Path(self.directory) / "index.html"
@@ -279,6 +358,8 @@ class NexusStudioRequestHandler(SimpleHTTPRequestHandler):
     def do_POST(self) -> None:
         """Route POST requests to procedural generators, exporters, and auditors."""
 
+        if self._deny_non_loopback_host():
+            return
         if not _is_local_origin(self.headers.get("Origin")):
 
             self.send_error(403, "Cross-origin request blocked")
@@ -287,7 +368,14 @@ class NexusStudioRequestHandler(SimpleHTTPRequestHandler):
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
 
-        req_data = self._read_json_body()
+        try:
+            req_data = self._read_json_body()
+        except _BodyTooLarge as e:
+            self._send_json_response({"status": "error", "message": str(e)}, status=413)
+            return
+        except _BadRequest as e:
+            self._send_json_response({"status": "error", "message": str(e)}, status=400)
+            return
 
         # 1. API: Generate Shape
         if path == "/api/generate":
