@@ -749,7 +749,7 @@
       <img src="/assets/icon.png" alt="Nexus 3D Studio Logo" style="width:36px; height:36px; border-radius:8px; border:1px solid rgba(212,175,55,0.4); box-shadow:0 0 12px rgba(212,175,55,0.25); object-fit:contain;">
       <div class="brand-title">
         Nexus 3D Studio
-        <span class="badge-pill" style="margin-left:4px; font-size:11px; background:rgba(255,255,255,0.06); color:#a1a1aa;">v2.5 SOVEREIGN</span>
+        <span class="badge-pill" style="margin-left:4px; font-size:11px; background:rgba(255,255,255,0.06); color:#a1a1aa;">v2.6 SOVEREIGN</span>
         <span class="badge-pill" id="accessBadge" data-role="open-access-badge" style="background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.4); color:#10B981;">✦ 100% FREE &amp; UNLOCKED</span>
       </div>
     </div>
@@ -849,6 +849,7 @@
         <span style="color: #dadce0; margin: 0 4px;">|</span>
         <button class="tool-chip" id="chip-rot-toggle" onclick="toggleAutoRotate()">Auto Orbit: ON</button>
         <button class="tool-chip" onclick="resetCamera()">Reset View</button>
+        <button class="tool-chip" data-action="copy-scene-link" aria-label="Copy shareable scene link">⧉ Copy scene link</button>
       </div>
     </main>
 
@@ -1124,6 +1125,7 @@ nexus3d serve --port 8080</pre>
       // Initial Build
       selectShape('tesseract');
       onMcpToolChange();
+      applySceneFromURL();
 
       // Render Loop
       animate();
@@ -1565,6 +1567,65 @@ nexus3d serve --port 8080</pre>
       document.getElementById('chip-rot-toggle').innerText = `Auto Orbit: ${autoRotate ? 'ON' : 'OFF'}`;
       document.getElementById('chip-rot-toggle').classList.toggle('active', autoRotate);
     }
+
+    // Shareable scene links (?shape=&mode=&spin=, v2.6.0). Prefill only.
+    const SCENE_SHAPES = ['tesseract', 'torus_knot', 'superquadric', 'fibonacci', 'buckyball', 'mobius', 'terrain'];
+    const SCENE_MODES = ['solid', 'wireframe', 'points', 'hybrid'];
+    function applySceneFromURL() {
+      if (window.__sceneLinkConsumed) return;
+      window.__sceneLinkConsumed = true;
+      let params;
+      try { params = new URLSearchParams(window.location.search || ''); } catch (e) { return; }
+      if (!params || [...params.keys()].length === 0) return;
+      const shape = params.get('shape');
+      if (shape && SCENE_SHAPES.includes(shape)) selectShape(shape);
+      const mode = params.get('mode');
+      if (mode && SCENE_MODES.includes(mode)) setShadingMode(mode);
+      if (params.has('spin')) {
+        autoRotate = params.get('spin') !== '0';
+        document.getElementById('chip-rot-toggle').innerText = `Auto Orbit: ${autoRotate ? 'ON' : 'OFF'}`;
+        document.getElementById('chip-rot-toggle').classList.toggle('active', autoRotate);
+      }
+    }
+    function buildSceneLink() {
+      const params = new URLSearchParams();
+      params.set('shape', String(currentShape || 'tesseract').slice(0, 24));
+      params.set('mode', String(currentShading || 'solid').slice(0, 16));
+      params.set('spin', autoRotate ? '1' : '0');
+      return window.location.origin + window.location.pathname + '?' + params.toString();
+    }
+    function copySceneLink(btn) {
+      const link = buildSceneLink();
+      const done = () => {
+        if (!btn) return;
+        const orig = btn.textContent;
+        btn.textContent = '✓ Scene link copied';
+        setTimeout(() => { btn.textContent = orig; }, 1600);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(done).catch(() => fallbackCopySceneLink(link, done));
+      } else {
+        fallbackCopySceneLink(link, done);
+      }
+    }
+    function fallbackCopySceneLink(link, done) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = link;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'absolute';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (e) { /* clipboard unavailable; link still built */ }
+      if (done) done();
+    }
+    document.addEventListener('click', (e) => {
+      const t = e.target && e.target.closest ? e.target.closest('[data-action="copy-scene-link"]') : null;
+      if (t) copySceneLink(t);
+    });
 
     function showToast(msg) {
       const toast = document.getElementById('toast');

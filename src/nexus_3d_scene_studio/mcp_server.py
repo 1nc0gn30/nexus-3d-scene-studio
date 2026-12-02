@@ -55,7 +55,7 @@ from .sdf_isosurface import (
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "nexus-3d-scene-studio"
-SERVER_VERSION = "2.5.0"
+SERVER_VERSION = "2.6.0"
 
 
 @dataclasses.dataclass

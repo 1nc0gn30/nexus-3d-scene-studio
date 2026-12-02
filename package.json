@@ -1,6 +1,6 @@
 {
   "name": "nexus-3d-scene-studio",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Procedural 3D Geometry Studio, Mathematical Topology Engine, WebGL Exporter & MCP Server",
   "main": "electron/main.cjs",
   "bin": {
